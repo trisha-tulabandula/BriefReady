@@ -1,0 +1,25 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #f7f4ef;
+  }
+
+  body {
+    background-color: #f7f4ef;
+    @apply text-plum-950 selection:bg-lavender-200 selection:text-plum-950;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .animate-float-delayed,
+  .animate-float-reverse,
+  .animate-fade-up,
+  .animate-fade-up-delayed {
+    animation: none !important;
+  }
+}
