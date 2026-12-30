@@ -53,8 +53,8 @@ app.use('/api/analyze', analyzeRoutes);
 app.use(notFoundHandler);
 app.use(errorHandler);
 
-app.listen(env.port, () => {
-  console.log(`BriefReady server listening on http://localhost:${env.port}`);
+app.listen(env.port, '0.0.0.0', () => {
+  console.log(`BriefReady server running on port ${env.port}`);
   console.log(`Allowed CORS origins: ${env.allowedOrigins.join(', ')}`);
   console.log(`AI mode: ${env.aiMode} (no secrets logged)`);
 });
