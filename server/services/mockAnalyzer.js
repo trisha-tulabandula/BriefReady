@@ -216,6 +216,8 @@ export function generateDeterministicMockAnalysis(originalRequest) {
       title: project.deliverable,
       status: 'Confirmed',
       note: 'Explicitly requested in the original message.',
+      isPrimary: true,
+      role: 'primary-deliverable',
       evidence: project.quote,
       startOffset: project.startOffset,
       endOffset: project.endOffset,

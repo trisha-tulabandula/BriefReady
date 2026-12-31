@@ -1059,9 +1059,109 @@ function isPageCountConflictTopic(conflictText) {
   return /\b(?:page\s+count|pages)\b/i.test(conflictText);
 }
 
+const PAGE_COUNT_RE =
+  /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[- ]+pages?\b/i;
+
+const PRIMARY_DELIVERABLE_STOP_WORDS = new Set([
+  'requested', 'project', 'build', 'create', 'develop', 'make', 'design', 'need', 'needs',
+  'want', 'wants', 'new', 'custom', 'modern', 'simple', 'full', 'complete', 'for', 'the',
+  'and', 'with', 'that', 'this', 'from', 'will', 'our', 'their', 'your', 'into', 'have',
+  'has', 'should', 'module', 'feature', 'implementation', 'functionality', 'integration',
+]);
+
+function normalizePrimaryText(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/^(?:requested\s+project|build|create|develop)\s*:?\s*(?:an?|the)?\s*/i, '')
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getPrimaryTokens(text) {
+  return new Set(
+    normalizePrimaryText(text)
+      .split(' ')
+      .filter((t) => t.length >= 2 && !PRIMARY_DELIVERABLE_STOP_WORDS.has(t))
+  );
+}
+
+// Collects normalized metadata for the request's actual primary deliverable(s)
+// so sub-feature conflicts don't demote ANY project type's main deliverable (SaaS, CRM, etc.).
+function buildPrimaryDeliverableMeta(confirmedList = []) {
+  const normalizedTitles = new Set();
+  const tokenSets = [];
+
+  for (const item of confirmedList) {
+    if (!item) continue;
+    const cat = String(item.category || '').toLowerCase().trim();
+    const role = String(item.role || '').toLowerCase().trim();
+    if (
+      item.isPrimary !== true &&
+      role !== 'primary' &&
+      role !== 'primary-deliverable' &&
+      cat !== 'primary deliverable' &&
+      cat !== 'primary-deliverable'
+    ) {
+      continue;
+    }
+
+    const raw = item.statement || item.title || '';
+    const norm = normalizePrimaryText(raw);
+    if (norm) normalizedTitles.add(norm);
+    const tokens = getPrimaryTokens(raw);
+    if (tokens.size > 0) tokenSets.push(tokens);
+  }
+
+  return { normalizedTitles, tokenSets };
+}
+
+function isPrimaryDeliverableItem(item, primaryMeta) {
+  if (!item) return false;
+  const itemCat = String(item.category || item.type || item.label || '').toLowerCase().trim();
+  const itemRole = String(item.role || '').toLowerCase().trim();
+
+  // 1. Explicit structural role, flag, category, or primary-deliverable note.
+  if (
+    item.isPrimary === true ||
+    itemRole === 'primary' ||
+    itemRole === 'primary-deliverable' ||
+    itemCat === 'primary deliverable' ||
+    itemCat === 'primary-deliverable' ||
+    /\b(?:primary|main)\s+(?:project\s+)?deliverable\b/i.test(item.note || '')
+  ) {
+    return true;
+  }
+
+  // 2. Generic structural match against the confirmed Primary Deliverable requirement.
+  //    Only matches deliverables whose meaningful tokens are a subset of the primary deliverable
+  //    (never blindly matches every item containing "website", "application", "system", or "platform").
+  if (item.title && primaryMeta && (primaryMeta.normalizedTitles.size > 0 || primaryMeta.tokenSets.length > 0)) {
+    const normTitle = normalizePrimaryText(item.title);
+    if (normTitle && primaryMeta.normalizedTitles.has(normTitle)) {
+      return true;
+    }
+    const titleTokens = getPrimaryTokens(item.title);
+    if (titleTokens.size > 0) {
+      for (const primaryTokens of primaryMeta.tokenSets) {
+        let allContained = true;
+        for (const t of titleTokens) {
+          if (!primaryTokens.has(t)) {
+            allContained = false;
+            break;
+          }
+        }
+        if (allContained) return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 // Determines generically whether a validated finding participates in an unresolved contradiction.
 // A valid verbatim quote proves the client SAID it — NOT that the conflicting requirement is resolved!
-function findMatchingContradiction(item, contradictions) {
+function findMatchingContradiction(item, contradictions, options = {}) {
   if (!item || contradictions.length === 0) return null;
 
   const itemCat = (item.category || item.type || item.label || '').toLowerCase();
@@ -1072,13 +1172,9 @@ function findMatchingContradiction(item, contradictions) {
   const itemQuote = (item.sourceQuote || item.evidence || '').toLowerCase().trim();
   const itemSpan = item.computedOffset || null;
 
-  // Never demote unrelated top-level project deliverables (e.g. "e-commerce website")
-  // or clearly independent facts (budget, deadline, responsibilities) on a sub-feature conflict.
-  const isPrimaryDeliverable =
-    itemCat === 'primary deliverable' ||
-    /\b(?:e-?commerce\s+(?:website|online\s+store)|portfolio\s+website|business\s+website|booking\s+website)\b/i.test(
-      item.title || ''
-    );
+  // Never demote unrelated top-level project deliverables (e.g. SaaS dashboard, CRM platform,
+  // e-commerce website) or clearly independent facts on a sub-feature conflict.
+  const isPrimaryDeliverable = isPrimaryDeliverableItem(item, options.primaryMeta);
 
   for (const c of contradictions) {
     const cMeta = `${c.topic || ''} ${c.description || ''}`.toLowerCase();
@@ -1095,10 +1191,15 @@ function findMatchingContradiction(item, contradictions) {
     }
 
     if (isPlatformConflictTopic(cMeta)) {
-      if (isPrimaryDeliverable && !/\b(?:android|ios|mobile\s+app)\b/i.test(`${itemText} ${itemQuote}`)) {
+      if (
+        isPrimaryDeliverable &&
+        !/\b(?:android|ios|mobile\s+app(?:lication)?|desktop\s+app(?:lication)?|website[- ]only|web[- ]only|app[- ]only)\b/i.test(
+          `${itemText} ${itemQuote}`
+        )
+      ) {
         continue;
       }
-      if (/\b(?:android|ios|mobile\s+app|website[- ]only|web[- ]only|cross[- ]platform|flutter|react\s+native)\b/i.test(`${itemCat} ${itemText} ${itemQuote}`)) {
+      if (/\b(?:android|ios|mobile\s+app(?:lication)?|desktop\s+app(?:lication)?|website[- ]only|web[- ]only|cross[- ]platform|flutter|react\s+native)\b/i.test(`${itemCat} ${itemText} ${itemQuote}`)) {
         return c;
       }
       continue;
@@ -1122,7 +1223,7 @@ function findMatchingContradiction(item, contradictions) {
     }
 
     if (isPageCountConflictTopic(cMeta)) {
-      if (itemCat.includes('page') || /\b\d+\s+pages?|one|two|three|four|five|six|seven|eight|nine|ten[- ]pages?\b/i.test(itemText)) {
+      if (itemCat.includes('page') || PAGE_COUNT_RE.test(itemText)) {
         return c;
       }
       continue;
@@ -1130,7 +1231,13 @@ function findMatchingContradiction(item, contradictions) {
 
     // 2. General fallback for ANY other contradiction type:
     //    Match if item's quote overlaps side A or side B AND shares at least one meaningful non-stop conflict token.
-    if (isPrimaryDeliverable) continue;
+    //    Primary deliverables are protected from sub-feature conflicts unless the contradiction directly targets
+    //    deliverable type/format itself.
+    const isDirectDeliverableConflict =
+      /\b(?:project\s+type|deliverable|format|desktop|web[- ]only|app[- ]only)\b/i.test(
+        cMeta
+      );
+    if (isPrimaryDeliverable && !isDirectDeliverableConflict) continue;
     const topicTokens = [...getTokenSet(cMeta)].filter((t) => !CONFLICT_STOP_WORDS.has(t));
     const itemTokens = getTokenSet(`${itemCat} ${itemText} ${itemQuote}`);
     const sharesTopicToken = topicTokens.some((t) => itemTokens.has(t));
@@ -1153,12 +1260,12 @@ function findMatchingContradiction(item, contradictions) {
   return null;
 }
 
-function applyContradictionGuards(list, contradictions, arrayName, issues) {
+function applyContradictionGuards(list, contradictions, arrayName, issues, options = {}) {
   if (!contradictions || contradictions.length === 0) return list;
 
   return list.map((item, idx) => {
     if (item.status !== 'Confirmed') return item;
-    const conflict = findMatchingContradiction(item, contradictions);
+    const conflict = findMatchingContradiction(item, contradictions, options);
     if (!conflict) return item;
 
     issues.push(
@@ -1405,6 +1512,10 @@ export function validateAndNormalizeAnalysis(rawResult, originalRequest, meta = 
       id: cleanString(item?.id, `del-${index + 1}`),
       title: cleanString(item?.title),
       note: cleanString(item?.note),
+      ...(item?.isPrimary === true ? { isPrimary: true } : {}),
+      ...(typeof item?.role === 'string' && item.role.trim()
+        ? { role: item.role.trim() }
+        : {}),
       ...check,
     };
   });
@@ -1823,17 +1934,20 @@ function getTimelineSubjectPrefix(item) {
   // A valid source quote proves the client SAID it, NOT that a conflicting requirement is resolved!
   // Hold any finding participating in an unresolved contradiction as Unclear / Needs Review
   // BEFORE computing missing checks, project brief, deliverables, and summary counts.
+  const primaryMeta = buildPrimaryDeliverableMeta(dedupedConfirmed);
   const guardedConfirmed = applyContradictionGuards(
     dedupedConfirmed,
     dedupedContradictions,
     'confirmedRequirements',
-    issues
+    issues,
+    { primaryMeta }
   );
   const guardedDeliverables = applyContradictionGuards(
     dedupedDeliverables,
     dedupedContradictions,
     'deliverablesChecklist',
-    issues
+    issues,
+    { primaryMeta }
   );
   const guardedConstraints = applyContradictionGuards(
     dedupedConstraints,
@@ -2192,6 +2306,15 @@ function getTimelineSubjectPrefix(item) {
   const verifiedConfirmedCount = guardedConfirmed.filter(
     isVerifiedConfirmedItem
   ).length;
+  // Include Confirmed items demoted to Unclear by contradiction guards without double-counting.
+  const unclearIds = new Set(dedupedUnclear.map((item) => item?.id).filter(Boolean));
+  const demotedUnclearCount = guardedConfirmed.filter(
+    (item) =>
+      item?.status === 'Unclear' &&
+      item?.conflictFlagged === true &&
+      (!item.id || !unclearIds.has(item.id))
+  ).length;
+  const totalUnclearCount = dedupedUnclear.length + demotedUnclearCount;
 
   return {
     isMock: Boolean(meta.isMock),
@@ -2201,10 +2324,11 @@ function getTimelineSubjectPrefix(item) {
     generatedAt: new Date().toISOString(),
     originalRequest,
     summary: {
-      // Single source of truth: verified Confirmed count matches projectBrief exactly!
+      // Single source of truth: verified Confirmed count matches projectBrief exactly,
+      // and unclear includes contradiction-demoted findings without double-counting!
       confirmed: verifiedConfirmedCount,
       confirmedTotal: guardedConfirmed.length,
-      unclear: dedupedUnclear.length,
+      unclear: totalUnclearCount,
       missing: prioritizedMissing.length,
       missingPriorityCounts,
       vagueWords: dedupedVague.length,

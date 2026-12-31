@@ -80,11 +80,23 @@ function buildStructuredBriefFields({
 }) {
   const verifiedConfirmed = confirmedRequirements.filter(isVerifiedConfirmedItem);
   // Conflicted findings (valid quote, unresolved contradiction!) are NEVER promoted to Confirmed,
-  // and must stay visible under Unclear / Needs Review in the Structured Project Brief.
+  // and must stay visible under Conflicting Requirements (Needs Review) regardless of category.
   const conflictedFromConfirmed = confirmedRequirements.filter(
     (item) => item?.conflictFlagged === true
   );
-  const allUnclear = [...unclearRequirements, ...conflictedFromConfirmed];
+  const allUnclear = [];
+  const seenUnclearKeys = new Set();
+  for (const item of [...unclearRequirements, ...conflictedFromConfirmed]) {
+    if (!item) continue;
+    const idKey = item.id ? `id::${item.id}` : null;
+    const contentKey = `txt::${(item.category || '').toLowerCase()}::${(item.statement || '').toLowerCase()}::${(item.sourceQuote || item.evidence || '').toLowerCase()}`;
+    if ((idKey && seenUnclearKeys.has(idKey)) || seenUnclearKeys.has(contentKey)) {
+      continue;
+    }
+    if (idKey) seenUnclearKeys.add(idKey);
+    seenUnclearKeys.add(contentKey);
+    allUnclear.push(item);
+  }
   const consumedConfirmedIds = new Set();
   const consumedUnclearIds = new Set();
 
@@ -96,9 +108,15 @@ function buildStructuredBriefFields({
     return matches;
   };
 
-  const takeUnclear = (predicate) => {
+  // Non-conflicted unclear items are bucketed by category below;
+  // conflictFlagged items are always reserved for the dedicated bf-conflicts section
+  // so conflict visibility never depends on a predefined category regex or risks being dropped.
+  const takeUnclear = (predicate, { includeConflicted = false } = {}) => {
     const matches = allUnclear.filter(
-      (item) => !consumedUnclearIds.has(item.id) && predicate(item)
+      (item) =>
+        !consumedUnclearIds.has(item.id) &&
+        (includeConflicted || item?.conflictFlagged !== true) &&
+        predicate(item)
     );
     matches.forEach((m) => consumedUnclearIds.add(m.id));
     return matches;
@@ -439,7 +457,82 @@ function buildStructuredBriefFields({
     evidence: null,
   });
 
-  // 14. Safety net: NEVER silently drop any remaining verified Confirmed or Unclear finding!
+  // 14. Conflicting Requirements (Needs Review) — category-independent guarantee!
+  //     Surfaces every conflictFlagged item (plus any standalone contradiction not already
+  //     represented by a conflictFlagged entry) with original conflict details and evidence.
+  const conflictFlaggedItems = takeUnclear(
+    (i) => i?.conflictFlagged === true,
+    { includeConflicted: true }
+  );
+  const conflictEntries = conflictFlaggedItems.map((i) => ({
+    text: i.conflictTopic
+      ? `${i.statement} (Conflict: ${i.conflictTopic})`
+      : i.statement,
+    status: 'Unclear',
+    evidence: i.sourceQuote || i.evidence || null,
+    conflictFlagged: true,
+    conflictTopic: i.conflictTopic || null,
+    needsReview: true,
+  }));
+
+  const coveredConflictTopics = new Set(
+    conflictFlaggedItems
+      .map((i) => String(i.conflictTopic || '').toLowerCase().trim())
+      .filter(Boolean)
+  );
+  const coveredConflictQuotes = new Set(
+    conflictFlaggedItems
+      .map((i) => String(i.sourceQuote || i.evidence || '').toLowerCase().trim())
+      .filter(Boolean)
+  );
+
+  for (const c of Array.isArray(contradictions) ? contradictions : []) {
+    if (!c) continue;
+    const topicKey = String(c.topic || '').toLowerCase().trim();
+    const quoteA = c.sourceQuoteA || c.evidenceA || null;
+    const quoteB = c.sourceQuoteB || c.evidenceB || null;
+    const quoteAKey = String(quoteA || '').toLowerCase().trim();
+    const quoteBKey = String(quoteB || '').toLowerCase().trim();
+
+    const alreadyCovered =
+      (topicKey && coveredConflictTopics.has(topicKey)) ||
+      (quoteAKey && coveredConflictQuotes.has(quoteAKey)) ||
+      (quoteBKey && coveredConflictQuotes.has(quoteBKey));
+    if (alreadyCovered) continue;
+
+    const evidenceParts = [];
+    if (quoteA) evidenceParts.push(`"${quoteA}"`);
+    if (quoteB) evidenceParts.push(`"${quoteB}"`);
+
+    conflictEntries.push({
+      text: c.description
+        ? `${c.topic || 'Contradiction'}: ${c.description}`
+        : c.topic || 'Unresolved contradiction',
+      status: 'Unclear',
+      evidence:
+        evidenceParts.length > 0
+          ? evidenceParts.join(' vs ')
+          : null,
+      conflictFlagged: true,
+      conflictTopic: c.topic || null,
+      needsReview: true,
+    });
+  }
+
+  if (conflictEntries.length > 0) {
+    fields.push({
+      id: 'bf-conflicts',
+      label: 'Conflicting Requirements (Needs Review)',
+      value: conflictEntries.map((e) => e.text).join('; '),
+      status: 'Unclear',
+      conflictFlagged: true,
+      needsReview: true,
+      evidence: conflictEntries.length === 1 ? conflictEntries[0].evidence : null,
+      items: conflictEntries.length > 1 ? conflictEntries : undefined,
+    });
+  }
+
+  // 15. Safety net: NEVER silently drop any remaining verified Confirmed or Unclear finding!
   const remainingConfirmed = takeConfirmed(() => true);
   if (remainingConfirmed.length > 0) {
     fields.push({
@@ -453,12 +546,21 @@ function buildStructuredBriefFields({
 
   const remainingUnclear = takeUnclear(() => true);
   if (remainingUnclear.length > 0) {
+    const remainingUnclearEntries = remainingUnclear.map((i) => ({
+      text: i.statement,
+      status: 'Unclear',
+      evidence: i.sourceQuote || i.evidence || null,
+    }));
     fields.push({
       id: 'bf-unclear',
       label: 'Other Details to Confirm',
       value: remainingUnclear.map((i) => i.statement).join('; '),
       status: 'Unclear',
-      evidence: remainingUnclear[0].sourceQuote || remainingUnclear[0].evidence || null,
+      evidence:
+        remainingUnclearEntries.length === 1
+          ? remainingUnclearEntries[0].evidence
+          : null,
+      items: remainingUnclearEntries.length > 1 ? remainingUnclearEntries : undefined,
     });
   }
 
@@ -525,6 +627,17 @@ export function normalizeApiAnalysis(apiData) {
   const verifiedConfirmedCount = confirmedRequirements.filter(
     isVerifiedConfirmedItem
   ).length;
+  // Mirror backend summary.unclear by including contradiction-demoted Confirmed items without double-counting.
+  const unclearIds = new Set(
+    unclearRequirements.map((item) => item?.id).filter(Boolean)
+  );
+  const demotedUnclearCount = confirmedRequirements.filter(
+    (item) =>
+      item?.status === 'Unclear' &&
+      item?.conflictFlagged === true &&
+      (!item.id || !unclearIds.has(item.id))
+  ).length;
+  const totalUnclearCount = unclearRequirements.length + demotedUnclearCount;
   const reviewFlaggedCount = Array.isArray(apiData.needsReviewItems)
     ? apiData.needsReviewItems.length
     : [
@@ -545,7 +658,7 @@ export function normalizeApiAnalysis(apiData) {
     summary: {
       confirmed: verifiedConfirmedCount,
       confirmedTotal: confirmedRequirements.length,
-      unclear: unclearRequirements.length,
+      unclear: totalUnclearCount,
       missing: missingInformation.length,
       missingPriorityCounts,
       vagueWords: vagueWords.length,

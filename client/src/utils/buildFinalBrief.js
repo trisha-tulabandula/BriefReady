@@ -228,8 +228,10 @@ export function formatFinalBriefForCopy(finalBrief) {
     lines.push('--- CONFLICTS REQUIRING CLARIFICATION (NEEDS REVIEW) ---');
     for (const c of finalBrief.contradictions) {
       lines.push(`- ${c.topic}: ${c.description}`);
-      if (c.evidenceA) lines.push(`  Statement A: "${c.sourceQuoteA || c.evidenceA}"`);
-      if (c.evidenceB) lines.push(`  Statement B: "${c.sourceQuoteB || c.evidenceB}"`);
+      const quoteA = c.sourceQuoteA || c.evidenceA;
+      const quoteB = c.sourceQuoteB || c.evidenceB;
+      if (quoteA) lines.push(`  Statement A: "${quoteA}"`);
+      if (quoteB) lines.push(`  Statement B: "${quoteB}"`);
     }
   }
 
