@@ -846,6 +846,73 @@ export function generateDeterministicMockAnalysis(originalRequest) {
     });
   }
 
+  // Payment requirement vs. online-payment restriction contradiction
+  const requirePayment = matchWithOffset(
+    text,
+    /\b(?:payment\s+gateway|accept\s+online\s+payments?|support\s+online\s+payments?|customers?\s+(?:can|should|must)\s+pay\s+online)\b/i
+  );
+  const forbidPayment = matchWithOffset(
+    text,
+    /\b(?:should\s+not\s+(?:be\s+allowed\s+to\s+)?(?:make\s+|accept\s+)?online\s+payments?|no\s+online\s+payments?|without\s+online\s+payments?|cannot\s+(?:make\s+)?online\s+payments?|no\s+payment\s+gateway|disable\s+online\s+payments?|cash[- ]only)\b/i
+  );
+  if (requirePayment && forbidPayment) {
+    mentioned.paymentGateway = true;
+    const cA = getClauseContaining(text, requirePayment.startOffset, requirePayment.endOffset);
+    const cB = getClauseContaining(text, forbidPayment.startOffset, forbidPayment.endOffset);
+    contradictions.push({
+      topic: 'Conflicting payment requirement',
+      description:
+        'The request asks for a payment gateway or online payment capability while also restricting online payments.',
+      evidenceA: cA.clause,
+      evidenceAStartOffset: cA.startOffset,
+      evidenceAEndOffset: cA.endOffset,
+      evidenceB: cB.clause,
+      evidenceBStartOffset: cB.startOffset,
+      evidenceBEndOffset: cB.endOffset,
+    });
+    deliverablesChecklist.push({
+      title: 'Payment gateway implementation',
+      status: 'Unclear',
+      note: 'Conflicting requirement — clarify how checkout and payment should work before confirming.',
+      evidence: requirePayment.quote,
+      startOffset: requirePayment.startOffset,
+      endOffset: requirePayment.endOffset,
+    });
+  }
+
+  // Mobile app scope vs. website-only restriction contradiction
+  const requireMobileApps = matchWithOffset(
+    text,
+    /\b(?:(?:both\s+)?(?:Android\s+and\s+iOS|iOS\s+and\s+Android)\s+app(?:lication)?s?|(?:Android|iOS|mobile)\s+app(?:lication)?s?)\b/i
+  );
+  const websiteOnlyRestriction = matchWithOffset(
+    text,
+    /\b(?:website[- ]only|web[- ]only|only\s+(?:a\s+)?website|no\s+mobile\s+app(?:lication)?s?|browser[- ]only)\b/i
+  );
+  if (requireMobileApps && websiteOnlyRestriction) {
+    const cA = getClauseContaining(text, requireMobileApps.startOffset, requireMobileApps.endOffset);
+    const cB = getClauseContaining(text, websiteOnlyRestriction.startOffset, websiteOnlyRestriction.endOffset);
+    contradictions.push({
+      topic: 'Conflicting platform scope',
+      description:
+        'The request asks for Android/iOS mobile applications while also restricting the project to website-only scope.',
+      evidenceA: cA.clause,
+      evidenceAStartOffset: cA.startOffset,
+      evidenceAEndOffset: cA.endOffset,
+      evidenceB: cB.clause,
+      evidenceBStartOffset: cB.startOffset,
+      evidenceBEndOffset: cB.endOffset,
+    });
+    deliverablesChecklist.push({
+      title: 'Android and iOS applications',
+      status: 'Unclear',
+      note: 'Conflicting scope — confirm whether mobile apps are included or website-only.',
+      evidence: requireMobileApps.quote,
+      startOffset: requireMobileApps.startOffset,
+      endOffset: requireMobileApps.endOffset,
+    });
+  }
+
   // --- Stage 2: Responsibilities, Revisions & Audience ---
   const ownerRegex =
     /\b(I|We|You|The (?:designer|developer|client|team|freelancer|agency|vendor|marketing team|content team|organization|college|company|committee)|Our\s+[A-Za-z][A-Za-z\s]{0,24}?|[A-Z][a-z]+)\s+(?:will|shall)\s+(provide|supply|write|handle|manage|deliver|create|own|maintain|build|share|send|review|approve)\s+([^.,;\n]+)/g;
@@ -1199,7 +1266,32 @@ export function generateDeterministicMockAnalysis(originalRequest) {
   };
 
   for (const c of contradictions) {
-    addQuestion('High', c.topic, `Your request contains conflicting details regarding "${c.topic}". Which statement should we follow?`);
+    const tLower = c.topic.toLowerCase();
+    if (tLower.includes('payment')) {
+      addQuestion('High', c.topic, 'How should checkout and payment work?', {
+        selectionType: 'single',
+        suggestedOptions: [
+          'Include online payments via a payment gateway',
+          'No online payments (cash on delivery / offline inquiry)',
+          'Support both online and offline options',
+          'Not decided yet',
+        ],
+        allowOther: true,
+      });
+    } else if (tLower.includes('platform')) {
+      addQuestion('High', c.topic, 'Which platforms should be included?', {
+        selectionType: 'single',
+        suggestedOptions: [
+          'Website only',
+          'Android and iOS mobile apps only',
+          'Both website and mobile apps',
+          'Not decided yet',
+        ],
+        allowOther: true,
+      });
+    } else {
+      addQuestion('High', c.topic, `Your request contains conflicting details regarding "${c.topic}". Which statement should we follow?`);
+    }
   }
   for (const mis of missingInformation) {
     const cat = mis.category;

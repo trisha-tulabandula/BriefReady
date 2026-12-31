@@ -61,7 +61,8 @@ Identify ONLY words/phrases that could create different interpretations or misma
 
 STAGE 7 — Detect genuine contradictions (NEEDS REVIEW):
 First identify WHAT subject, property, and activity each statement refers to before comparing values!
-- Only flag a contradiction when TWO statements refer to the SAME subject/property/context and genuinely conflict (e.g., two different project delivery dates, two different page counts, two conflicting standalone budget figures — NOT a single min-to-max range! — or urgent immediate launch vs. undecided scope).
+- Only flag a contradiction when TWO statements refer to the SAME subject/property/context and genuinely conflict (e.g., two different project delivery dates, two different page counts, two conflicting standalone budget figures — NOT a single min-to-max range! — payment gateway vs. no online payments, Android/iOS apps vs. website-only, or urgent immediate launch vs. undecided scope).
+- CRITICAL: A valid quote proves the client SAID it — NOT that a conflicting requirement is resolved! NEVER put either side of an unresolved contradiction into "confirmedRequirements" or as status "Confirmed" in "deliverablesChecklist". Keep conflicting deliverables as status "Unclear" and preserve unrelated verified facts (e.g., project type, budget, timeline, assets) as "Confirmed".
 - NEVER flag unrelated timelines as contradictions! For example, "Delivery date is 10 February 2027" (project delivery deadline) and "The designer will provide feedback within two days of each submission" (feedback response SLA) describe DIFFERENT activities and are NOT contradictory. Same for review periods, revision turnaround, milestones, and post-launch support.
 Split same-sentence conflicts into TWO DISTINCT tight verbatim clauses ("evidenceA" and "evidenceB") so they are never identical strings. Do NOT treat ordinary Missing or Unclear items as Needs Review. If no contradictions exist, return [].
 

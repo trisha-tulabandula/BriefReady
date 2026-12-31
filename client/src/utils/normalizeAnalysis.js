@@ -13,6 +13,7 @@ export function isVerifiedConfirmedItem(item) {
     item?.status === 'Confirmed' &&
     item?.evidenceVerified !== false &&
     item?.needsReview !== true &&
+    item?.conflictFlagged !== true &&
     item?.unsupportedClaim !== true
   );
 }
@@ -74,9 +75,16 @@ function buildStructuredBriefFields({
   deadlines,
   constraints,
   responsibilities,
+  contradictions = [],
   brief,
 }) {
   const verifiedConfirmed = confirmedRequirements.filter(isVerifiedConfirmedItem);
+  // Conflicted findings (valid quote, unresolved contradiction!) are NEVER promoted to Confirmed,
+  // and must stay visible under Unclear / Needs Review in the Structured Project Brief.
+  const conflictedFromConfirmed = confirmedRequirements.filter(
+    (item) => item?.conflictFlagged === true
+  );
+  const allUnclear = [...unclearRequirements, ...conflictedFromConfirmed];
   const consumedConfirmedIds = new Set();
   const consumedUnclearIds = new Set();
 
@@ -89,7 +97,7 @@ function buildStructuredBriefFields({
   };
 
   const takeUnclear = (predicate) => {
-    const matches = unclearRequirements.filter(
+    const matches = allUnclear.filter(
       (item) => !consumedUnclearIds.has(item.id) && predicate(item)
     );
     matches.forEach((m) => consumedUnclearIds.add(m.id));
@@ -188,7 +196,9 @@ function buildStructuredBriefFields({
     )
   );
   const functionalUnclear = takeUnclear((i) =>
-    /\b(?:optional scope|pages?|technical requirement|design expectations)\b/i.test(i.category)
+    /\b(?:optional scope|pages?|technical requirement|design expectations|payment|payments|e-?commerce|functionality|feature|platform|integration)\b/i.test(
+      i.category
+    )
   );
   const functionalItems = [
     ...functionalConfirmed.map((i) => ({
@@ -494,6 +504,7 @@ export function normalizeApiAnalysis(apiData) {
     deadlines,
     constraints,
     responsibilities,
+    contradictions,
     brief,
   });
 

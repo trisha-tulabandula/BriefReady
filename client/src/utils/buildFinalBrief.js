@@ -73,6 +73,7 @@ function isVerifiedConfirmedDeliverable(item) {
   return (
     item?.status === 'Confirmed' &&
     item?.evidenceVerified !== false &&
+    item?.conflictFlagged !== true &&
     !item?.needsReview
   );
 }
@@ -152,6 +153,9 @@ export function buildFinalBrief({
 
   const confirmedDeliverables = deliverables.filter(isVerifiedConfirmedDeliverable);
   const pendingDeliverables = deliverables.filter((d) => !isVerifiedConfirmedDeliverable(d));
+  const contradictions = Array.isArray(analysis.contradictions)
+    ? analysis.contradictions
+    : [];
 
   const confirmedCount = sections.filter((s) => s.status === 'Confirmed').length;
   const unclearCount = sections.filter((s) => s.status === 'Unclear').length;
@@ -161,6 +165,7 @@ export function buildFinalBrief({
     generatedAt: new Date().toISOString(),
     projectSummary: analysis.understandingSummary || '',
     sections,
+    contradictions,
     confirmedDeliverables,
     pendingDeliverables,
     draftAnswers: answeredEntries,
@@ -170,6 +175,7 @@ export function buildFinalBrief({
       confirmed: confirmedCount,
       unclear: unclearCount,
       missing: missingCount,
+      contradictions: contradictions.length,
       answered: answeredEntries.length,
       unanswered: unansweredQuestions.length,
       totalQuestions: questions.length,
@@ -214,6 +220,16 @@ export function formatFinalBriefForCopy(finalBrief) {
     lines.push('--- ADDITIONAL DRAFT CLARIFICATIONS (PENDING CLIENT CONFIRMATION) ---');
     for (const entry of finalBrief.unmatchedDraftAnswers) {
       lines.push(`- ${entry.topic}: ${entry.summary} (Q: ${entry.question})`);
+    }
+  }
+
+  if (Array.isArray(finalBrief.contradictions) && finalBrief.contradictions.length > 0) {
+    lines.push('');
+    lines.push('--- CONFLICTS REQUIRING CLARIFICATION (NEEDS REVIEW) ---');
+    for (const c of finalBrief.contradictions) {
+      lines.push(`- ${c.topic}: ${c.description}`);
+      if (c.evidenceA) lines.push(`  Statement A: "${c.sourceQuoteA || c.evidenceA}"`);
+      if (c.evidenceB) lines.push(`  Statement B: "${c.sourceQuoteB || c.evidenceB}"`);
     }
   }
 

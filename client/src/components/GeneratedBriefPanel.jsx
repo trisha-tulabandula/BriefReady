@@ -68,6 +68,11 @@ export default function GeneratedBriefPanel({
         <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700 ring-1 ring-inset ring-slate-300">
           {counts.missing} To be confirmed
         </span>
+        {counts.contradictions > 0 && (
+          <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-rose-800 ring-1 ring-inset ring-rose-300">
+            {counts.contradictions} Conflict{counts.contradictions === 1 ? '' : 's'} · Needs Review
+          </span>
+        )}
         <span className="rounded-full bg-ws-section px-2.5 py-0.5 text-plum-900 ring-1 ring-inset ring-ws-border">
           {counts.answered} Draft Answer{counts.answered === 1 ? '' : 's'} (Unverified)
         </span>
@@ -77,6 +82,54 @@ export default function GeneratedBriefPanel({
       </div>
 
       <div className="space-y-6 p-5 sm:p-6">
+        {/* Unresolved Contradictions (NEVER auto-confirmed even with valid quotes!) */}
+        {Array.isArray(finalBrief.contradictions) &&
+          finalBrief.contradictions.length > 0 && (
+            <div className="rounded-2xl border border-rose-200 bg-rose-50/45 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-[0.14em] text-rose-800">
+                  Conflicts Requiring Clarification ({finalBrief.contradictions.length})
+                </h3>
+                <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-semibold text-rose-800">
+                  Needs Review
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-rose-900/80">
+                Both sides are preserved verbatim below. Conflicting requirements are
+                held out of Confirmed until the client clarifies.
+              </p>
+              <div className="mt-3 space-y-3">
+                {finalBrief.contradictions.map((c) => (
+                  <div
+                    key={c.id}
+                    className="rounded-xl border border-rose-200 bg-white p-3.5 text-xs"
+                  >
+                    <p className="font-semibold text-plum-900">{c.topic}</p>
+                    <p className="mt-0.5 text-ws-muted">{c.description}</p>
+                    <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                      <div className="rounded-lg border border-rose-200/80 bg-rose-50/35 px-3 py-2">
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-rose-700">
+                          Statement A
+                        </span>
+                        <span className="mt-0.5 block italic text-ws-ink">
+                          &ldquo;{c.sourceQuoteA || c.evidenceA || 'Missing'}&rdquo;
+                        </span>
+                      </div>
+                      <div className="rounded-lg border border-rose-200/80 bg-rose-50/35 px-3 py-2">
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-rose-700">
+                          Statement B
+                        </span>
+                        <span className="mt-0.5 block italic text-ws-ink">
+                          &ldquo;{c.sourceQuoteB || c.evidenceB || 'Missing'}&rdquo;
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
         {/* Structured Sections */}
         <div className="grid gap-3.5 md:grid-cols-2">
           {finalBrief.sections.map((sec) => {

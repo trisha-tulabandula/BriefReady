@@ -344,6 +344,17 @@ function parseMoneyNumber(numStr, hasK) {
   return hasK ? n * 1000 : n;
 }
 
+function isBudgetLocallyApproximate(text, clause, start, end) {
+  // Inspect ONLY the local context immediately around the money amount so distant unrelated
+  // words in the same sentence (e.g. a page named "About") never falsely mark an exact budget Unclear!
+  const beforeStart = Math.max(clause.startOffset, start - 32);
+  const afterEnd = Math.min(clause.endOffset, end + 32);
+  const localContext = `${text.slice(beforeStart, start)} ${text.slice(end, afterEnd)}`;
+  return /\b(?:around|roughly|approximately|about|maybe|flexible|estimate|not\s+approved|not\s+decided|undecided|tbd)\b/i.test(
+    localContext
+  );
+}
+
 export function extractBudgetsAndRanges(text) {
   const hits = [];
   const usedSpans = [];
@@ -371,9 +382,7 @@ export function extractBudgetsAndRanges(text) {
     const start = rm.index;
     const end = start + full.length;
     const clause = getClauseContaining(text, start, end);
-    const isApprox = /\b(?:around|roughly|approximately|about|maybe|estimate|flexible)\b/i.test(
-      clause.clause
-    );
+    const isApprox = isBudgetLocallyApproximate(text, clause, start, end);
     pushHit({
       kind: 'range',
       raw: full.trim(),
@@ -400,9 +409,7 @@ export function extractBudgetsAndRanges(text) {
     const start = sm.index;
     const end = start + cleanMatch.length;
     const clause = getClauseContaining(text, start, end);
-    const isApprox = /\b(?:around|roughly|approximately|about|maybe|flexible|estimate|not approved|not decided|undecided|tbd)\b/i.test(
-      clause.clause
-    );
+    const isApprox = isBudgetLocallyApproximate(text, clause, start, end);
     pushHit({
       kind: 'single',
       raw: cleanMatch.trim(),
@@ -426,9 +433,7 @@ export function extractBudgetsAndRanges(text) {
     const start = sm.index;
     const end = start + sm[0].length;
     const clause = getClauseContaining(text, start, end);
-    const isApprox = /\b(?:around|roughly|approximately|about|maybe|flexible|estimate|not approved|not decided|undecided|tbd)\b/i.test(
-      clause.clause
-    );
+    const isApprox = isBudgetLocallyApproximate(text, clause, start, end);
     pushHit({
       kind: 'single',
       raw: sm[0].trim(),

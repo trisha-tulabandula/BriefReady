@@ -1028,7 +1028,163 @@ function validateFinding(
   };
 }
 
-// Builds Project Brief strictly from quote-verified, non-flagged Confirmed items only.
+// Generic conflict tokens ignored when matching a contradiction topic against requirements
+// so unrelated primary deliverables (e.g., "e-commerce website") are never demoted by a sub-feature conflict.
+const CONFLICT_STOP_WORDS = new Set([
+  'conflicting', 'conflict', 'contradiction', 'contradictory', 'requirement', 'requirements',
+  'scope', 'project', 'website', 'web', 'site', 'application', 'applications', 'app', 'apps',
+  'allow', 'allowed', 'customer', 'customers', 'user', 'users', 'should', 'have', 'only',
+  'versus', 'vs', 'with', 'without', 'not', 'no', 'make', 'need', 'both', 'potential',
+]);
+
+function isPlatformConflictTopic(conflictText) {
+  return /\b(?:platform|android|ios|mobile|website[- ]only|web[- ]only|app[- ]only)\b/i.test(
+    conflictText
+  );
+}
+
+function isPaymentConflictTopic(conflictText) {
+  return /\b(?:payment|gateway|checkout|online\s+payments?|cash[- ]only)\b/i.test(conflictText);
+}
+
+function isDeadlineConflictTopic(conflictText) {
+  return /\b(?:deadline|delivery\s+date|launch\s+date|timeline|due\s+date)\b/i.test(conflictText);
+}
+
+function isBudgetConflictTopic(conflictText) {
+  return /\b(?:budget|cost|price|pricing)\b/i.test(conflictText);
+}
+
+function isPageCountConflictTopic(conflictText) {
+  return /\b(?:page\s+count|pages)\b/i.test(conflictText);
+}
+
+// Determines generically whether a validated finding participates in an unresolved contradiction.
+// A valid verbatim quote proves the client SAID it — NOT that the conflicting requirement is resolved!
+function findMatchingContradiction(item, contradictions) {
+  if (!item || contradictions.length === 0) return null;
+
+  const itemCat = (item.category || item.type || item.label || '').toLowerCase();
+  const itemText = [item.statement, item.title, item.label, item.detail, item.statedDate]
+    .filter((s) => typeof s === 'string')
+    .join(' ')
+    .toLowerCase();
+  const itemQuote = (item.sourceQuote || item.evidence || '').toLowerCase().trim();
+  const itemSpan = item.computedOffset || null;
+
+  // Never demote unrelated top-level project deliverables (e.g. "e-commerce website")
+  // or clearly independent facts (budget, deadline, responsibilities) on a sub-feature conflict.
+  const isPrimaryDeliverable =
+    itemCat === 'primary deliverable' ||
+    /\b(?:e-?commerce\s+(?:website|online\s+store)|portfolio\s+website|business\s+website|booking\s+website)\b/i.test(
+      item.title || ''
+    );
+
+  for (const c of contradictions) {
+    const cMeta = `${c.topic || ''} ${c.description || ''}`.toLowerCase();
+    const quoteA = (c.sourceQuoteA || c.evidenceA || '').toLowerCase().trim();
+    const quoteB = (c.sourceQuoteB || c.evidenceB || '').toLowerCase().trim();
+
+    // 1. Domain-specific conflict matchers (high precision, zero false demotions!)
+    if (isPaymentConflictTopic(cMeta)) {
+      if (isPrimaryDeliverable) continue;
+      if (/\b(?:payment|gateway|online\s+payments?|stripe|razorpay|paypal|cash[- ]only)\b/i.test(`${itemCat} ${itemText} ${itemQuote}`)) {
+        return c;
+      }
+      continue;
+    }
+
+    if (isPlatformConflictTopic(cMeta)) {
+      if (isPrimaryDeliverable && !/\b(?:android|ios|mobile\s+app)\b/i.test(`${itemText} ${itemQuote}`)) {
+        continue;
+      }
+      if (/\b(?:android|ios|mobile\s+app|website[- ]only|web[- ]only|cross[- ]platform|flutter|react\s+native)\b/i.test(`${itemCat} ${itemText} ${itemQuote}`)) {
+        return c;
+      }
+      continue;
+    }
+
+    if (isDeadlineConflictTopic(cMeta)) {
+      if (DEADLINE_LABEL_RE.test(itemCat) || DEADLINE_LABEL_RE.test(itemText)) {
+        const dkItem = extractCanonicalDateKey(`${itemText} ${itemQuote}`);
+        const dkA = extractCanonicalDateKey(quoteA);
+        const dkB = extractCanonicalDateKey(quoteB);
+        if (!dkItem || dkItem === dkA || dkItem === dkB) return c;
+      }
+      continue;
+    }
+
+    if (isBudgetConflictTopic(cMeta)) {
+      if (itemCat.includes('budget') || /\bbudget\b/i.test(itemText)) {
+        return c;
+      }
+      continue;
+    }
+
+    if (isPageCountConflictTopic(cMeta)) {
+      if (itemCat.includes('page') || /\b\d+\s+pages?|one|two|three|four|five|six|seven|eight|nine|ten[- ]pages?\b/i.test(itemText)) {
+        return c;
+      }
+      continue;
+    }
+
+    // 2. General fallback for ANY other contradiction type:
+    //    Match if item's quote overlaps side A or side B AND shares at least one meaningful non-stop conflict token.
+    if (isPrimaryDeliverable) continue;
+    const topicTokens = [...getTokenSet(cMeta)].filter((t) => !CONFLICT_STOP_WORDS.has(t));
+    const itemTokens = getTokenSet(`${itemCat} ${itemText} ${itemQuote}`);
+    const sharesTopicToken = topicTokens.some((t) => itemTokens.has(t));
+    if (!sharesTopicToken) continue;
+
+    const quoteOverlapsConflict =
+      (itemQuote && quoteA && (quoteA.includes(itemQuote) || itemQuote.includes(quoteA))) ||
+      (itemQuote && quoteB && (quoteB.includes(itemQuote) || itemQuote.includes(quoteB)));
+    const spanOverlapsConflict = Boolean(
+      itemSpan &&
+        ((c.offsetAStart !== undefined && itemSpan.start < c.offsetAEnd && c.offsetAStart < itemSpan.end) ||
+          (c.offsetBStart !== undefined && itemSpan.start < c.offsetBEnd && c.offsetBStart < itemSpan.end))
+    );
+
+    if (quoteOverlapsConflict || spanOverlapsConflict) {
+      return c;
+    }
+  }
+
+  return null;
+}
+
+function applyContradictionGuards(list, contradictions, arrayName, issues) {
+  if (!contradictions || contradictions.length === 0) return list;
+
+  return list.map((item, idx) => {
+    if (item.status !== 'Confirmed') return item;
+    const conflict = findMatchingContradiction(item, contradictions);
+    if (!conflict) return item;
+
+    issues.push(
+      createIssue(
+        'CONTRADICTORY_FINDING_HELD_FOR_REVIEW',
+        'warning',
+        `${arrayName}[${idx}]`,
+        `Held "${item.statement || item.title || item.label || item.category}" as Unclear/Needs Review because it is involved in unresolved contradiction "${conflict.topic}".`,
+        { id: item.id, conflictId: conflict.id, conflictTopic: conflict.topic },
+        'review'
+      )
+    );
+
+    return {
+      ...item,
+      originalStatus: item.originalStatus || item.status,
+      status: 'Unclear',
+      conflictFlagged: true,
+      conflictTopic: conflict.topic,
+      needsReview: true,
+      reviewReason: `Unresolved contradiction ("${conflict.topic}") — a valid source quote proves this was stated, not that the conflict is resolved.`,
+    };
+  });
+}
+
+// Builds Project Brief strictly from quote-verified, non-flagged, non-conflicting Confirmed items only.
 function buildConfirmedOnlyProjectBrief({
   confirmedRequirements,
   deliverablesChecklist,
@@ -1663,19 +1819,56 @@ function getTimelineSubjectPrefix(item) {
     issues
   );
 
+  // --- Enforce Contradiction Guard Across ALL Confirmed Arrays ---
+  // A valid source quote proves the client SAID it, NOT that a conflicting requirement is resolved!
+  // Hold any finding participating in an unresolved contradiction as Unclear / Needs Review
+  // BEFORE computing missing checks, project brief, deliverables, and summary counts.
+  const guardedConfirmed = applyContradictionGuards(
+    dedupedConfirmed,
+    dedupedContradictions,
+    'confirmedRequirements',
+    issues
+  );
+  const guardedDeliverables = applyContradictionGuards(
+    dedupedDeliverables,
+    dedupedContradictions,
+    'deliverablesChecklist',
+    issues
+  );
+  const guardedConstraints = applyContradictionGuards(
+    dedupedConstraints,
+    dedupedContradictions,
+    'constraints',
+    issues
+  );
+  const guardedDeadlines = applyContradictionGuards(
+    dedupedDeadlines,
+    dedupedContradictions,
+    'deadlines',
+    issues
+  );
+  const guardedResponsibilities = applyContradictionGuards(
+    dedupedResponsibilities,
+    dedupedContradictions,
+    'responsibilities',
+    issues
+  );
+
   // Prevent classifying a topic as Missing when it is already Confirmed, Unclear, or Contradicted.
   const mentionedTopics = new Set([
-    ...dedupedConfirmed
+    ...guardedConfirmed
       .filter((i) => i.status === 'Confirmed')
       .map((i) => i.category.toLowerCase()),
     ...dedupedUnclear
       .filter((i) => i.status === 'Unclear')
       .map((i) => i.category.toLowerCase()),
-    ...dedupedDeadlines.filter((d) => d.status !== 'Missing').map(() => 'deadline'),
-    ...dedupedConstraints
+    ...guardedDeadlines
+      .filter((d) => d.status !== 'Missing' && getTimelineSubjectPrefix(d) === 'project')
+      .map(() => 'deadline'),
+    ...guardedConstraints
       .filter((c) => c.status !== 'Missing')
       .map((c) => c.label.toLowerCase()),
-    ...dedupedResponsibilities
+    ...guardedResponsibilities
       .filter((r) => r.status !== 'Missing')
       .map((r) => r.label.toLowerCase()),
   ]);
@@ -1686,7 +1879,7 @@ function getTimelineSubjectPrefix(item) {
   const hasContradictionTopic = (keyword) =>
     contradictionTopics.some((t) => t.includes(keyword));
 
-  const hasConfirmedFeature = dedupedConfirmed.some(
+  const hasConfirmedFeature = guardedConfirmed.some(
     (i) =>
       i.status === 'Confirmed' &&
       /\b(?:feature|functionality|integration|automation|pages?|lead\s+capture|e-?commerce|authentication|security|responsiveness)\b/i.test(
@@ -1695,7 +1888,7 @@ function getTimelineSubjectPrefix(item) {
   );
   const hasExplicitPurpose =
     hasCategoryMatch('purpose') ||
-    dedupedConfirmed.some(
+    guardedConfirmed.some(
       (i) =>
         i.status === 'Confirmed' &&
         (i.category.toLowerCase() === 'project / event name' ||
@@ -1703,7 +1896,7 @@ function getTimelineSubjectPrefix(item) {
     );
   const hasSpecificProjectType =
     hasCategoryMatch('project type') ||
-    dedupedConfirmed.some(
+    guardedConfirmed.some(
       (i) =>
         i.status === 'Confirmed' &&
         i.category.toLowerCase() === 'primary deliverable' &&
@@ -1749,11 +1942,12 @@ function getTimelineSubjectPrefix(item) {
           hasCategoryMatch('hosting') ||
           hasCategoryMatch('technology'))) ||
       (cat.includes('payment gateway') &&
-        dedupedConfirmed.some(
-          (i) =>
-            i.status === 'Confirmed' &&
-            /\bstripe|razorpay|paypal\b/i.test(`${i.statement} ${i.evidence || ''}`)
-        ));
+        (hasContradictionTopic('payment') ||
+          guardedConfirmed.some(
+            (i) =>
+              i.status === 'Confirmed' &&
+              /\bstripe|razorpay|paypal\b/i.test(`${i.statement} ${i.evidence || ''}`)
+          )));
 
     if (conflictsWithKnown) {
       issues.push(
@@ -1849,8 +2043,8 @@ function getTimelineSubjectPrefix(item) {
   const missingPriorityCounts = countMissingPriorities(prioritizedMissing);
 
   const constraintsAndResponsibilities = [
-    ...dedupedConstraints,
-    ...dedupedResponsibilities,
+    ...guardedConstraints,
+    ...guardedResponsibilities,
   ];
 
   // --- Project-Level Needs Review (strictly contradictions + genuinely unsupported claims) ---
@@ -1864,27 +2058,29 @@ function getTimelineSubjectPrefix(item) {
 
   const verifiedConfirmedConceptKeys = new Set(
     [
-      ...dedupedConfirmed,
-      ...dedupedDeadlines,
-      ...dedupedResponsibilities,
-      ...dedupedDeliverables,
+      ...guardedConfirmed,
+      ...guardedDeadlines,
+      ...guardedResponsibilities,
+      ...guardedDeliverables,
     ]
       .filter(isVerifiedConfirmed)
       .map((item) => getSemanticConceptKey(item))
       .filter(Boolean)
   );
 
+  // Exclude conflictFlagged sub-items from unsupportedCandidates so each contradiction
+  // renders cleanly ONCE in Needs Review (with BOTH Statement A and Statement B verbatim)!
   const unsupportedCandidates = [
-    ...dedupedConfirmed,
+    ...guardedConfirmed,
     ...dedupedUnclear,
     ...prioritizedMissing,
     ...dedupedVague,
-    ...dedupedDeliverables,
-    ...dedupedConstraints,
-    ...dedupedDeadlines,
-    ...dedupedResponsibilities,
+    ...guardedDeliverables,
+    ...guardedConstraints,
+    ...guardedDeadlines,
+    ...guardedResponsibilities,
   ].filter((item) => {
-    if (item.needsReview !== true) return false;
+    if (item.needsReview !== true || item.conflictFlagged === true) return false;
     const concept = getSemanticConceptKey(item);
     if (concept && verifiedConfirmedConceptKeys.has(concept)) {
       issues.push(
@@ -1946,11 +2142,11 @@ function getTimelineSubjectPrefix(item) {
   ];
 
   const { projectBrief, rejectedFromBrief } = buildConfirmedOnlyProjectBrief({
-    confirmedRequirements: dedupedConfirmed,
-    deliverablesChecklist: dedupedDeliverables,
-    deadlines: dedupedDeadlines,
-    constraints: dedupedConstraints,
-    responsibilities: dedupedResponsibilities,
+    confirmedRequirements: guardedConfirmed,
+    deliverablesChecklist: guardedDeliverables,
+    deadlines: guardedDeadlines,
+    constraints: guardedConstraints,
+    responsibilities: guardedResponsibilities,
   });
 
   const errorCount = issues.filter((issue) => issue.severity === 'error').length;
@@ -1993,7 +2189,7 @@ function getTimelineSubjectPrefix(item) {
     item.needsReview === false &&
     item.unsupportedClaim === false;
 
-  const verifiedConfirmedCount = dedupedConfirmed.filter(
+  const verifiedConfirmedCount = guardedConfirmed.filter(
     isVerifiedConfirmedItem
   ).length;
 
@@ -2007,7 +2203,7 @@ function getTimelineSubjectPrefix(item) {
     summary: {
       // Single source of truth: verified Confirmed count matches projectBrief exactly!
       confirmed: verifiedConfirmedCount,
-      confirmedTotal: dedupedConfirmed.length,
+      confirmedTotal: guardedConfirmed.length,
       unclear: dedupedUnclear.length,
       missing: prioritizedMissing.length,
       missingPriorityCounts,
@@ -2019,14 +2215,14 @@ function getTimelineSubjectPrefix(item) {
     validationReport,
     projectBrief,
     needsReviewItems,
-    confirmedRequirements: dedupedConfirmed,
+    confirmedRequirements: guardedConfirmed,
     unclearRequirements: dedupedUnclear,
     missingInformation: prioritizedMissing,
     vagueWords: dedupedVague,
-    deliverablesChecklist: dedupedDeliverables,
-    constraints: dedupedConstraints,
-    deadlines: dedupedDeadlines,
-    responsibilities: dedupedResponsibilities,
+    deliverablesChecklist: guardedDeliverables,
+    constraints: guardedConstraints,
+    deadlines: guardedDeadlines,
+    responsibilities: guardedResponsibilities,
     constraintsAndResponsibilities,
     contradictions: dedupedContradictions,
     clarificationQuestions: sortedQuestions,
